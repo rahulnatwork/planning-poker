@@ -1,0 +1,8 @@
+# Ignore Firebase config (contains API keys)
+firebase-config.js
+
+# Node.js modules (if you have any)
+node_modules/
+
+# VS Code settings (optional)
+.vscode/
