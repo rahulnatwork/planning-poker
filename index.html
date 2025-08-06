@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Planning Poker - Multiplayer</title>
+  <style>
+    :root {
+      --bg: #121212;
+      --card: #1e1e1e;
+      --accent: #00bcd4;
+      --text: #ffffff;
+      --muted: #aaaaaa;
+      --border: #2c2c2c;
+      --success: #4caf50;
+      --warning: #ff9800;
+    }
+
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 2rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    h1, h3 {
+      text-align: center;
+      color: var(--accent);
+      margin: 0.5rem 0;
+    }
+
+    #joinSection, #pokerSection {
+      max-width: 600px;
+      width: 100%;
+      background: var(--card);
+      padding: 1.5rem 2rem;
+      border-radius: 10px;
+      box-shadow: 0 0 10px #0009;
+    }
+
+    label {
+      display: block;
+      margin-bottom: 0.25rem;
+      font-weight: 600;
+    }
+
+    input[type="text"] {
+      padding: 0.75rem;
+      font-size: 1rem;
+      width: 100%;
+      margin-bottom: 1rem;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 6px;
+    }
+
+    button {
+      padding: 0.7rem 1.4rem;
+      font-size: 1rem;
+      margin: 0.4rem 0.2rem;
+      cursor: pointer;
+      background: var(--accent);
+      color: var(--bg);
+      border: none;
+      border-radius: 6px;
+      transition: background 0.3s;
+      user-select: none;
+    }
+
+    button:disabled {
+      background: var(--border);
+      cursor: not-allowed;
+      color: var(--muted);
+    }
+
+    .card {
+      display: inline-block;
+      margin: 5px;
+      padding: 1rem 1.5rem;
+      border-radius: 8px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      font-size: 1.4rem;
+      transition: background 0.3s;
+      user-select: none;
+      min-width: 50px;
+      text-align: center;
+    }
+
+    .card:hover:not(.selected) {
+      background: var(--accent);
+      color: var(--bg);
+    }
+
+    .selected {
+      background: var(--success);
+      color: var(--bg);
+      font-weight: bold;
+      cursor: default;
+    }
+
+    #cardDeck, #votesDisplay {
+      text-align: center;
+      margin-top: 1rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+    }
+
+    .voteCard {
+      padding: 0.9rem 1.2rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 1rem;
+      min-width: 100px;
+      text-align: center;
+      user-select: none;
+      position: relative;
+      box-shadow: inset 0 0 5px #0004;
+    }
+
+    .hiddenVote {
+      background: #444;
+      color: #444;
+      user-select: none;
+    }
+
+    #statusInfo {
+      text-align: center;
+      font-size: 1rem;
+      margin-top: 1rem;
+      font-weight: 600;
+    }
+
+    #statusInfo.ready {
+      color: var(--success);
+    }
+
+    #statusInfo.waiting {
+      color: var(--warning);
+    }
+
+    #gameLink {
+      margin-top: 1rem;
+      word-break: break-all;
+      color: var(--accent);
+      font-size: 0.9rem;
+      user-select: all;
+      cursor: pointer;
+    }
+
+    #jiraSection {
+      margin-bottom: 1rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>🃏 Planning Poker</h1>
+
+  <div id="joinSection">
+    <label>Your Name:</label>
+    <input type="text" id="nameInput" placeholder="Enter your name" />
+    <button id="joinBtn">Join Game</button>
+  </div>
+
+  <div id="pokerSection" style="display:none;">
+    <div id="jiraSection">
+      <label>JIRA Story Link (optional):</label>
+      <input type="text" id="jiraLink" placeholder="https://jira.example.com/..." />
+    </div>
+    <div style="text-align:center;">
+      <button id="revealBtn" disabled>Reveal Votes</button>
+      <button id="resetBtn">Reset Votes</button>
+    </div>
+
+    <div id="statusInfo" class="waiting">Waiting for all participants to vote...</div>
+
+    <h3>Vote</h3>
+    <div id="cardDeck"></div>
+
+    <h3>Participants</h3>
+    <div id="votesDisplay"></div>
+
+    <div id="gameLink" title="Click to copy link"></div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js";
+    import { getDatabase, ref, onValue, set, update, get, child } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js";
+    import { firebaseConfig } from './firebase-config.js';
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    const cards = [1, 2, 3, 5, 8, 13, '?', '☕'];
+
+    // Elements
+    const joinSection = document.getElementById('joinSection');
+    const pokerSection = document.getElementById('pokerSection');
+    const nameInput = document.getElementById('nameInput');
+    const joinBtn = document.getElementById('joinBtn');
+    const jiraLinkInput = document.getElementById('jiraLink');
+    const revealBtn = document.getElementById('revealBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const cardDeck = document.getElementById('cardDeck');
+    const votesDisplay = document.getElementById('votesDisplay');
+    const statusInfo = document.getElementById('statusInfo');
+    const gameLinkDiv = document.getElementById('gameLink');
+
+    let currentUser = null;
+    let gameId = null;
+    let gameRef = null;
+    let votesRef = null;
+    let usersRef = null;
+
+    // Parse or generate gameId from URL
+    function getGameIdFromURL() {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('game');
+    }
+
+    function setGameIdToURL(id) {
+      const url = new URL(window.location);
+      url.searchParams.set('game', id);
+      window.history.replaceState(null, '', url);
+      gameLinkDiv.textContent = url.toString();
+    }
+
+    function generateGameId() {
+      return Math.random().toString(36).slice(2, 9);
+    }
+
+    // Join game logic
+    async function joinGame(name) {
+      if (!name) {
+        alert('Please enter your name');
+        return;
+      }
+      currentUser = name.trim();
+      if (!currentUser) {
+        alert('Please enter a valid name');
+        return;
+      }
+
+      if (!gameId) {
+        // New game (facilitator)
+        gameId = generateGameId();
+        setGameIdToURL(gameId);
+
+        // Initialize game data in Firebase
+        gameRef = ref(db, `games/${gameId}`);
+        await set(gameRef, {
+          jiraLink: '',
+          votes: {},
+          users: {[currentUser]: true},
+          revealed: false,
+          facilitator: currentUser
+        });
+      } else {
+        // Joining existing game
+        gameRef = ref(db, `games/${gameId}`);
+        // Add user to users list
+        usersRef = ref(db, `games/${gameId}/users`);
+        await update(usersRef, {[currentUser]: true});
+      }
+
+      votesRef = ref(db, `games/${gameId}/votes`);
+      usersRef = ref(db, `games/${gameId}/users`);
+
+      // If facilitator, listen for jiraLink changes and enable editing
+      if (await isFacilitator()) {
+        jiraLinkInput.disabled = false;
+      } else {
+        jiraLinkInput.disabled = true;
+      }
+
+      // Show poker UI
+      joinSection.style.display = 'none';
+      pokerSection.style.display = 'block';
+      renderCardDeck();
+
+      // Listen for data changes
+      listenToGameData();
+
+      // Display game link to share
+      setGameIdToURL(gameId);
+      gameLinkDiv.title = 'Click to copy game link';
+      gameLinkDiv.onclick = () => {
+        navigator.clipboard.writeText(gameLinkDiv.textContent)
+          .then(() => alert('Game link copied!'))
+          .catch(() => alert('Failed to copy!'));
+      };
+    }
+
+    function renderCardDeck() {
+      cardDeck.innerHTML = '';
+      cards.forEach(card => {
+        const div = document.createElement('div');
+        div.className = 'card';
+        div.textContent = card;
+        div.onclick = () => castVote(card);
+        cardDeck.appendChild(div);
+      });
+    }
+
+    async function castVote(value) {
+      if (!currentUser || !votesRef) return;
+      // Update vote in Firebase
+      await update(votesRef, {[currentUser]: value});
+    }
+
+    async function revealVotes() {
+      if (!gameRef) return;
+      await update(gameRef, {revealed: true});
+    }
+
+    async function resetVotes() {
+      if (!gameRef) return;
+      await update(gameRef, {
+        votes: {},
+        revealed: false,
+        jiraLink: jiraLinkInput.value.trim() || ''
+      });
+    }
+
+    // Listen to the entire game data
+    function listenToGameData() {
+      onValue(gameRef, (snapshot) => {
+        const data = snapshot.val();
+        if (!data) return;
+
+        const { users, votes, revealed, facilitator, jiraLink } = data;
+
+        // Update Jira Link input if facilitator
+        if (currentUser === facilitator) {
+          jiraLinkInput.value = jiraLink || '';
+          jiraLinkInput.disabled = false;
+        } else {
+          jiraLinkInput.value = jiraLink || '';
+          jiraLinkInput.disabled = true;
+        }
+
+        // Update participants and votes display
+        renderVotes(users, votes, revealed);
+
+        // Enable reveal only if facilitator
+        if (currentUser === facilitator) {
+          // Reveal if all participants voted
+          const allVoted = users && votes && Object.keys(users).length === Object.keys(votes || {}).length;
+          revealBtn.disabled = revealed || !allVoted;
+        } else {
+          revealBtn.disabled = true;
+        }
+
+        statusInfo.textContent = revealed
+          ? 'Votes revealed!'
+          : (users && votes && Object.keys(users).length === Object.keys(votes || {}).length)
+            ? 'All participants voted. Facilitator can reveal votes.'
+            : 'Waiting for all participants to vote...';
+        statusInfo.className = revealed ? 'ready' : 'waiting';
+      });
+    }
+
+    function renderVotes(users, votes, revealed) {
+      votesDisplay.innerHTML = '';
+      if (!users) return;
+
+      for (const user of Object.keys(users)) {
+        const voteVal = votes && votes[user];
+        const card = document.createElement('div');
+        card.className = 'voteCard';
+
+        let displayVote = '–';
+        if (revealed) {
+          displayVote = voteVal ?? 'No vote';
+        } else {
+          displayVote = voteVal ? '🔒 Voted' : '–';
+          card.classList.add(voteVal ? 'hiddenVote' : '');
+        }
+
+        card.textContent = `${user}: ${displayVote}`;
+        if (user === currentUser) card.style.fontWeight = 'bold';
+
+        votesDisplay.appendChild(card);
+      }
+    }
+
+    // Detect gameId from URL and prompt user
+    (function init() {
+      gameId = getGameIdFromURL();
+
+      if (gameId) {
+        // Joining existing game: name input & join button enabled
+        joinBtn.textContent = 'Join Game';
+      } else {
+        // No gameId in URL - facilitator creates new game by joining
+        joinBtn.textContent = 'Create & Join Game';
+      }
+    })();
+
+    joinBtn.onclick = () => joinGame(nameInput.value.trim());
+
+    revealBtn.onclick = () => revealVotes();
+    resetBtn.onclick = () => resetVotes();
+
+    // Jira link change updates DB for facilitator only
+    jiraLinkInput.onchange = async () => {
+      if (!gameRef) return;
+      const dataSnap = await get(gameRef);
+      const data = dataSnap.val();
+      if (currentUser === data.facilitator) {
+        await update(gameRef, { jiraLink: jiraLinkInput.value.trim() });
+      }
+    };
+
+  </script>
+</body>
+</html>
